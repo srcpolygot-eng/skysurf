@@ -72,5 +72,5 @@ class Config(ctx: Context) {
         }.generateKey()
     }
 
-    companion object { val MODELS = listOf("claude-haiku-5-5", "claude-sonnet-5-5", "nvidia/llama-3.1-nemotron-70b-instruct") }
+    companion object { val MODELS = listOf("claude-haiku-5-5", "claude-sonnet-5-5", "nvidia/nemotron-3.5-super-vl-120b-a12b") }
 }
