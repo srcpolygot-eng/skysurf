@@ -130,6 +130,8 @@ class Brain(private val config: Config) {
         val model = config.model
         // NVIDIA NIM is OpenAI-compatible: flatten Anthropic content arrays to plain strings.
         val nvidiaMessages = JSONArray()
+        // Prepend the system prompt so the model knows the action format (TAP, TYPE, DONE, etc.).
+        nvidiaMessages.put(JSONObject().put("role", "system").put("content", system))
         for (i in 0 until messages.length()) {
             val m = messages.getJSONObject(i)
             val role = m.getString("role")
