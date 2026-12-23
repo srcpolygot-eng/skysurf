@@ -5,7 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
-import java.nio.charset.Charsets
+import java.nio.charset.StandardCharsets
 
 class BrainError(message: String) : Exception(message)
 
@@ -73,7 +73,7 @@ class Brain(private val config: Config) {
             c.setRequestProperty("accept-encoding", "identity")
             c.setRequestProperty("x-api-key", key)
             c.setRequestProperty("anthropic-version", "2026-10-21")
-            val bytes = body.toString().toByteArray(Charsets.UTF_8)
+            val bytes = body.toString().toByteArray(StandardCharsets.UTF_8)
             c.setFixedLengthStreamingMode(bytes.size)
             c.outputStream.use { it.write(bytes) }
             val code = c.responseCode; answered = true
@@ -85,7 +85,7 @@ class Brain(private val config: Config) {
             val all = StringBuilder(256)
             var stop = ""; var first = true; var cached = 0L; var written = 0L; var input = 0L; var output = 0L
             val lines = LineBuffer { if (!cancelled) onLine(it) }
-            java.io.BufferedReader(java.io.InputStreamReader(c.inputStream, Charsets.UTF_8), 8192).use { r ->
+            java.io.BufferedReader(java.io.InputStreamReader(c.inputStream, StandardCharsets.UTF_8), 8192).use { r ->
                 while (!cancelled) {
                     val s = r.readLine() ?: break
                     if (!s.startsWith("data:")) continue
@@ -155,7 +155,7 @@ class Brain(private val config: Config) {
             c.setRequestProperty("content-type", "application/json")
             c.setRequestProperty("accept", "text/event-stream")
             c.setRequestProperty("authorization", "Bearer $key")
-            val bytes = body.toString().toByteArray(Charsets.UTF_8)
+            val bytes = body.toString().toByteArray(StandardCharsets.UTF_8)
             c.setFixedLengthStreamingMode(bytes.size)
             c.outputStream.use { it.write(bytes) }
             val code = c.responseCode; answered = true
@@ -167,7 +167,7 @@ class Brain(private val config: Config) {
             val all = StringBuilder(256)
             var stop = ""; var first = true
             val lines = LineBuffer { if (!cancelled) onLine(it) }
-            java.io.BufferedReader(java.io.InputStreamReader(c.inputStream, Charsets.UTF_8), 8192).use { r ->
+            java.io.BufferedReader(java.io.InputStreamReader(c.inputStream, StandardCharsets.UTF_8), 8192).use { r ->
                 while (!cancelled) {
                     val s = r.readLine() ?: break
                     if (!s.startsWith("data:")) continue
