@@ -66,8 +66,21 @@ class Words(private val onWord: (String) -> Unit, private val onTaught: (String,
 
     fun guess(sound: ShortArray): String? {
         val f = features(sound)
-        val best = synchronized(known) { known.entries.map { (d, l) -> d to l.map { distance(f, it) }.sorted().let { (it[(it.size - 1) / 2] + it[it.size / 2]) / 2 } } }.minByOrNull { it.second } ?: return null
-        return best.first.takeIf { best.second < LIMIT }
+        var bestWord: String? = null
+        var bestDist = LIMIT
+        synchronized(known) {
+            for ((d, l) in known) {
+                if (l.isEmpty()) continue
+                val dists = FloatArray(l.size) { distance(f, l[it]) }
+                dists.sort()
+                val med = (dists[(dists.size - 1) / 2] + dists[dists.size / 2]) * 0.5f
+                if (med < bestDist) {
+                    bestDist = med
+                    bestWord = d
+                }
+            }
+        }
+        return bestWord
     }
 
     companion object {
@@ -79,13 +92,47 @@ class Words(private val onWord: (String) -> Unit, private val onTaught: (String,
         private const val BANDS = 24; private const val CEPS = 12
         private val hamming = DoubleArray(WIN) { .54 - .46 * cos(2 * PI * it / (WIN - 1)) }
         private val dct = Array(CEPS) { k -> DoubleArray(BANDS) { cos(PI * (k + 1) * (it + .5) / BANDS) / sqrt(12.0) } }
-        private val mel = run {
+        private val melStart = IntArray(BANDS)
+        private val melEnd = IntArray(BANDS)
+        private val melWeights = run {
             fun up(h: Double) = 2595 * log10(1 + h / 700)
             fun down(m: Double) = 700 * (10.0.pow(m / 2595) - 1)
             val p = IntArray(BANDS + 2) { ((FFT + 1) * down(up(150.0) + (up(7000.0) - up(150.0)) * it / (BANDS + 1)) / RATE).toInt() }
-            Array(BANDS) { i -> DoubleArray(FFT / 2 + 1) { k ->
-                when { k in p[i] until p[i + 1] -> (k - p[i]).toDouble() / max(1, p[i + 1] - p[i]); k in p[i + 1] until p[i + 2] -> (p[i + 2] - k).toDouble() / max(1, p[i + 2] - p[i + 1]); else -> 0.0 }
-            } }
+            Array(BANDS) { i ->
+                val start = p[i].coerceIn(0, FFT / 2)
+                val end = p[i + 2].coerceIn(start, FFT / 2 + 1)
+                melStart[i] = start
+                melEnd[i] = end
+                DoubleArray(end - start) { off ->
+                    val k = start + off
+                    when {
+                        k in p[i] until p[i + 1] -> (k - p[i]).toDouble() / max(1, p[i + 1] - p[i])
+                        k in p[i + 1] until p[i + 2] -> (p[i + 2] - k).toDouble() / max(1, p[i + 2] - p[i + 1])
+                        else -> 0.0
+                    }
+                }
+            }
+        }
+        private val bitRev = IntArray(FFT).also { rev ->
+            var j = 0
+            for (i in 1 until FFT) {
+                var bit = FFT shr 1
+                while (j and bit != 0) { j = j xor bit; bit = bit shr 1 }
+                j = j xor bit
+                rev[i] = j
+            }
+        }
+        private val twiddleCos = Array(9) { stage ->
+            val len = 1 shl (stage + 1)
+            val half = len shr 1
+            val w = -2 * PI / len
+            DoubleArray(half) { cos(w * it) }
+        }
+        private val twiddleSin = Array(9) { stage ->
+            val len = 1 shl (stage + 1)
+            val half = len shr 1
+            val w = -2 * PI / len
+            DoubleArray(half) { sin(w * it) }
         }
 
         /** The shape of the sound every 10 ms, without its loudness or the colour of the room. */
@@ -93,52 +140,115 @@ class Words(private val onWord: (String) -> Unit, private val onTaught: (String,
             val n = 1 + (x.size - WIN) / HOP
             if (n < 4) return emptyArray()
             val c = Array(n) { DoubleArray(CEPS + 1) }
-            val re = DoubleArray(FFT); val im = DoubleArray(FFT); val band = DoubleArray(BANDS)
+            val re = DoubleArray(FFT); val im = DoubleArray(FFT); val power = DoubleArray(FFT / 2 + 1); val band = DoubleArray(BANDS)
+            val invBands = 1.0 / BANDS
             for (i in 0 until n) {
                 re.fill(0.0); im.fill(0.0)
-                for (j in 0 until WIN) { val k = i * HOP + j; re[j] = (if (k == 0) x[0].toDouble() else x[k] - .97 * x[k - 1]) * hamming[j] }
+                val base = i * HOP
+                for (j in 0 until WIN) {
+                    val k = base + j
+                    re[j] = (if (k == 0) x[0].toDouble() else x[k] - .97 * x[k - 1]) * hamming[j]
+                }
                 fft(re, im)
-                for (b in 0 until BANDS) { var s = 100.0; for (k in 0..FFT / 2) if (mel[b][k] > 0) s += (re[k] * re[k] + im[k] * im[k]) * mel[b][k]; band[b] = ln(s) }
-                for (k in 0 until CEPS) c[i][k] = (0 until BANDS).sumOf { band[it] * dct[k][it] }
-                c[i][CEPS] = band.average()
+                for (k in 0..FFT / 2) power[k] = re[k] * re[k] + im[k] * im[k]
+                var bandSum = 0.0
+                for (b in 0 until BANDS) {
+                    var s = 100.0
+                    val start = melStart[b]
+                    val weights = melWeights[b]
+                    for (off in weights.indices) {
+                        val w = weights[off]
+                        if (w > 0.0) s += power[start + off] * w
+                    }
+                    val lv = ln(s)
+                    band[b] = lv
+                    bandSum += lv
+                }
+                val ci = c[i]
+                for (k in 0 until CEPS) {
+                    val dk = dct[k]
+                    var sum = 0.0
+                    for (b in 0 until BANDS) sum += band[b] * dk[b]
+                    ci[k] = sum
+                }
+                ci[CEPS] = bandSum * invBands
             }
-            val top = c.maxOf { it[CEPS] }
+            var top = Double.NEGATIVE_INFINITY
+            for (f in c) if (f[CEPS] > top) top = f[CEPS]
             for (f in c) f[CEPS] = (f[CEPS] - top) * .6
-            for (k in 0 until CEPS) { val m = c.sumOf { it[k] } / n * .8; for (f in c) f[k] -= m }
-            return Array(n) { i -> FloatArray(2 * (CEPS + 1)) { k ->
-                if (k <= CEPS) c[i][k].toFloat() else { val q = k - CEPS - 1
-                    ((when { i + 2 < n -> c[i + 2][q] - c[i][q]; i + 1 < n -> c[i + 1][q] - c[i][q]; else -> 0.0 }) * .7).toFloat() }
-            } }
+            val invN = .8 / n
+            for (k in 0 until CEPS) {
+                var sum = 0.0
+                for (f in c) sum += f[k]
+                val m = sum * invN
+                for (f in c) f[k] -= m
+            }
+            val dim = 2 * (CEPS + 1)
+            return Array(n) { i ->
+                val out = FloatArray(dim)
+                val ci = c[i]
+                val dSrc = when { i + 2 < n -> c[i + 2]; i + 1 < n -> c[i + 1]; else -> null }
+                for (k in 0..CEPS) out[k] = ci[k].toFloat()
+                if (dSrc != null) {
+                    for (q in 0..CEPS) out[CEPS + 1 + q] = ((dSrc[q] - ci[q]) * .7).toFloat()
+                }
+                out
+            }
         }
 
         /** How different two sounds are, allowing one to be spoken slower than the other. */
         fun distance(a: Array<FloatArray>, b: Array<FloatArray>): Float {
             if (a.isEmpty() || b.isEmpty()) return 1e9f
-            var up = FloatArray(b.size + 1) { 1e9f }; up[0] = 0f
+            val m = b.size
+            var up = FloatArray(m + 1) { 1e9f }
+            var row = FloatArray(m + 1)
+            up[0] = 0f
             for (x in a) {
-                val row = FloatArray(b.size + 1) { 1e9f }
-                for (j in 1..b.size) {
-                    var s = 0f; val y = b[j - 1]; for (k in x.indices) { val d = x[k] - y[k]; s += d * d }
+                row[0] = 1e9f
+                val dim = x.size
+                for (j in 1..m) {
+                    var s = 0f
+                    val y = b[j - 1]
+                    for (k in 0 until dim) {
+                        val d = x[k] - y[k]
+                        s += d * d
+                    }
                     val d = sqrt(s)
-                    row[j] = min(up[j - 1] + 1.4f * d, min(up[j], row[j - 1]) + d)
+                    val diag = up[j - 1] + 1.4f * d
+                    val side = min(up[j], row[j - 1]) + d
+                    row[j] = if (diag < side) diag else side
                 }
-                up = row
+                val tmp = up; up = row; row = tmp
             }
-            return up[b.size] / (a.size + b.size)
+            return up[m] / (a.size + m)
         }
 
         private fun fft(re: DoubleArray, im: DoubleArray) {
-            val n = re.size; var j = 0
-            for (i in 1 until n) { var bit = n shr 1; while (j and bit != 0) { j = j xor bit; bit = bit shr 1 }; j = j xor bit; if (i < j) { val t = re[i]; re[i] = re[j]; re[j] = t } }
+            val n = re.size
+            for (i in 1 until n) {
+                val j = bitRev[i]
+                if (i < j) { val t = re[i]; re[i] = re[j]; re[j] = t }
+            }
             var len = 2
+            var stage = 0
             while (len <= n) {
-                val w = -2 * PI / len
-                for (i in 0 until n step len) for (k in 0 until len / 2) {
-                    val c = cos(w * k); val s = sin(w * k); val p = i + k; val q = p + len / 2
-                    val r = re[q] * c - im[q] * s; val m = re[q] * s + im[q] * c
-                    re[q] = re[p] - r; im[q] = im[p] - m; re[p] += r; im[p] += m
+                val half = len shr 1
+                val cs = twiddleCos[stage]
+                val sn = twiddleSin[stage]
+                var i = 0
+                while (i < n) {
+                    for (k in 0 until half) {
+                        val c = cs[k]; val s = sn[k]
+                        val p = i + k; val q = p + half
+                        val r = re[q] * c - im[q] * s
+                        val m = re[q] * s + im[q] * c
+                        re[q] = re[p] - r; im[q] = im[p] - m
+                        re[p] += r; im[p] += m
+                    }
+                    i += len
                 }
-                len *= 2
+                len = len shl 1
+                stage++
             }
         }
     }

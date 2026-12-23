@@ -40,8 +40,12 @@ class Mic {
                 val b = ByteArray(BLOCK)
                 val n = rec.read(b, 0, BLOCK)
                 if (n < 0) break
-                if (n > 0 && !deaf) words?.invoke(if (n == BLOCK) b else b.copyOf(n))
-                if (n > 0 && !deaf) pass(louder(b, n))
+                if (n > 0 && !deaf) {
+                    val chunk = if (n == BLOCK) b else b.copyOf(n)
+                    words?.invoke(chunk)
+                    louderInPlace(chunk, n)
+                    pass(chunk)
+                }
             }
             rec.stop(); rec.release()
         }.apply { start() }
@@ -75,13 +79,14 @@ class Mic {
     fun pause() = synchronized(lock) { sink = null; (lock as Object).notifyAll() }
 
     /** The recognizer throws away quiet words even when it understood them. */
-    private fun louder(b: ByteArray, n: Int): ByteArray {
-        val o = ByteArray(n)
-        for (i in 0 until n / 2) {
-            val v = ((((b[2 * i + 1].toInt() shl 8) or (b[2 * i].toInt() and 255)) * GAIN)).coerceIn(-32000, 32000)
-            o[2 * i] = v.toByte(); o[2 * i + 1] = (v shr 8).toByte()
+    private fun louderInPlace(b: ByteArray, n: Int) {
+        val samples = n ushr 1
+        for (i in 0 until samples) {
+            val idx = i shl 1
+            val raw = (b[idx + 1].toInt() shl 8) or (b[idx].toInt() and 255)
+            val v = (raw * GAIN).coerceIn(-32000, 32000)
+            b[idx] = v.toByte(); b[idx + 1] = (v shr 8).toByte()
         }
-        return o
     }
 
     private fun pass(b: ByteArray) = synchronized(lock) {

@@ -5,14 +5,16 @@ import android.os.SystemClock
 import android.util.Log
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.Executors
 
 /** Writes down when everything happened, in milliseconds after the last spoken word. One line of JSON per command, in the app's private folder. */
 class Stopwatch(ctx: Context) {
     private val file = File(ctx.filesDir, "runs.jsonl")
+    private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "skysurf-log").apply { isDaemon = true } }
     private var t0 = 0L
     private var row = JSONObject()
     private var open = false
-    var firstActionMs = -1L; private set
+    @Volatile var firstActionMs = -1L; private set
 
     @Synchronized fun start(words: String, lastWordAt: Long, model: String, oldWay: Boolean) {
         if (open) finish("interrupted")
@@ -33,8 +35,9 @@ class Stopwatch(ctx: Context) {
         if (!open) return
         open = false
         row.put("done", since()).put("result", result)
-        if (BuildConfig.TESTS) Log.i("Skysurf", row.toString())
-        runCatching { file.appendText(row.toString() + "\n") }
+        val line = row.toString()
+        if (BuildConfig.TESTS) Log.i("Skysurf", line)
+        io.execute { runCatching { file.appendText(line + "\n") } }
     }
     fun last(n: Int): String = runCatching { file.readLines().takeLast(n).joinToString("\n") }.getOrDefault("")
 }

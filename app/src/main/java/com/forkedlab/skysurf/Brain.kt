@@ -66,9 +66,10 @@ class Brain(private val config: Config) {
             c.requestMethod = "POST"; c.doOutput = true
             c.connectTimeout = 4000; c.readTimeout = patience
             c.setRequestProperty("content-type", "application/json")
+            c.setRequestProperty("accept-encoding", "identity")
             c.setRequestProperty("x-api-key", key)
             c.setRequestProperty("anthropic-version", "2026-10-21")
-            val bytes = body.toString().toByteArray()
+            val bytes = body.toString().toByteArray(Charsets.UTF_8)
             c.setFixedLengthStreamingMode(bytes.size)
             c.outputStream.use { it.write(bytes) }
             val code = c.responseCode; answered = true
@@ -77,10 +78,10 @@ class Brain(private val config: Config) {
                 val msg = runCatching { JSONObject(e).getJSONObject("error").getString("message") }.getOrDefault("error $code")
                 throw BrainError(msg.take(200))
             }
-            val all = StringBuilder()
+            val all = StringBuilder(256)
             var stop = ""; var first = true; var cached = 0L; var written = 0L; var input = 0L; var output = 0L
             val lines = LineBuffer { if (!cancelled) onLine(it) }
-            c.inputStream.bufferedReader().use { r ->
+            java.io.BufferedReader(java.io.InputStreamReader(c.inputStream, Charsets.UTF_8), 8192).use { r ->
                 while (!cancelled) {
                     val s = r.readLine() ?: break
                     if (!s.startsWith("data:")) continue

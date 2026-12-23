@@ -99,6 +99,7 @@ class Overlay(
     private fun sideways() = display.rotation % 2 == 1
 
     /** The phone was turned. The navigation buttons are at the side then, and the dot goes with them. */
+    @SuppressLint("RtlHardcoded")
     fun turned() { ui.post {
         val bar = wm.maximumWindowMetrics.windowInsets.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.navigationBars())
         val b = wm.currentWindowMetrics.bounds; val side = maxOf(bar.left, bar.right)
@@ -152,15 +153,18 @@ class Overlay(
             val k = if (mood == Mood.OFF) 1.0 else .8 + .2 * sin(SystemClock.uptimeMillis() / 160.0)
             p.color = mood.color
             canvas.drawCircle(width / 2f, height / 2f, (7 * resources.displayMetrics.density * k).toFloat(), p)
-            if (mood != Mood.OFF) postInvalidateOnAnimation()
+            if (mood != Mood.OFF && visibility == View.VISIBLE) postInvalidateOnAnimation()
         }
     }
 
     private class PointerView(c: Context) : View(c) {
         private val dp = resources.displayMetrics.density
         private var fx = -1f; private var fy = 0f; private var tx = 0f; private var ty = 0f
+        private var curX = 0f; private var curY = 0f
         private var start = 0L; private var dur = 1L; private var pressed = false
-        private var line: Path? = null; private var lineStart = 0L; private var lineMs = 1L
+        private var line: Path? = null; private var lineLen = 0f; private var lineStart = 0L; private var lineMs = 1L
+        private val lineMeasure = PathMeasure()
+        private val partPath = Path()
         private var ring: RectF? = null; private var ringAt = 0L
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
         private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
@@ -168,34 +172,39 @@ class Overlay(
 
         @Synchronized fun flyTo(x: Float, y: Float, press: Boolean): Long {
             val now = SystemClock.uptimeMillis()
-            if (fx < 0) { fx = width / 2f; fy = height * .8f } else { val (a, b) = at(now); fx = a; fy = b }
+            if (fx < 0) { fx = width / 2f; fy = height * .8f } else { updateAt(now); fx = curX; fy = curY }
             tx = x; ty = y; start = now; pressed = press
             dur = (60 + hypot(tx - fx, ty - fy) / dp / 8).toLong().coerceIn(60, 130)
             postInvalidate()
             return dur
         }
-        @Synchronized fun trail(p: Path, ms: Long) { line = p; lineStart = SystemClock.uptimeMillis(); lineMs = ms; postInvalidate() }
+        @Synchronized fun trail(p: Path, ms: Long) {
+            line = p; lineMeasure.setPath(p, false); lineLen = lineMeasure.length
+            lineStart = SystemClock.uptimeMillis(); lineMs = ms; postInvalidate()
+        }
         @Synchronized fun circle(r: RectF) { r.inset(-10 * dp, -10 * dp); ring = r; ringAt = SystemClock.uptimeMillis(); postInvalidate() }
         @Synchronized fun clear() { ring = null; line = null; postInvalidate() }
 
-        private fun at(now: Long): Pair<Float, Float> {
+        private fun updateAt(now: Long) {
             val k = ((now - start).toFloat() / dur).coerceIn(0f, 1f)
-            val e = 1 - (1 - k) * (1 - k) * (1 - k)
-            return fx + (tx - fx) * e to fy + (ty - fy) * e
+            val inv = 1f - k
+            val e = 1f - inv * inv * inv
+            curX = fx + (tx - fx) * e
+            curY = fy + (ty - fy) * e
         }
 
         @Synchronized override fun onDraw(canvas: Canvas) {
             val now = SystemClock.uptimeMillis()
             var more = false
-            line?.let { p ->
+            if (line != null) {
                 val age = now - lineStart
                 if (age < lineMs + 350) {
-                    val m = PathMeasure(p, false); val part = Path()
-                    m.getSegment(0f, m.length * (age.toFloat() / lineMs).coerceAtMost(1f), part, true)
+                    partPath.rewind()
+                    lineMeasure.getSegment(0f, lineLen * (age.toFloat() / lineMs).coerceAtMost(1f), partPath, true)
                     val fade = 1f - (age - lineMs).coerceAtLeast(0) / 350f
                     stroke.color = CYAN
-                    stroke.strokeWidth = 14 * dp; stroke.alpha = (60 * fade).toInt(); canvas.drawPath(part, stroke)
-                    stroke.strokeWidth = 4 * dp; stroke.alpha = (255 * fade).toInt(); canvas.drawPath(part, stroke)
+                    stroke.strokeWidth = 14 * dp; stroke.alpha = (60 * fade).toInt(); canvas.drawPath(partPath, stroke)
+                    stroke.strokeWidth = 4 * dp; stroke.alpha = (255 * fade).toInt(); canvas.drawPath(partPath, stroke)
                     more = true
                 } else line = null
             }
@@ -209,7 +218,8 @@ class Overlay(
                 } else ring = null
             }
             if (fx >= 0 && now - start < 2500) {
-                val (x, y) = at(now)
+                updateAt(now)
+                val x = curX; val y = curY
                 val since = now - start - dur
                 if (pressed && since in 0..380) {
                     val k = since / 380f

@@ -18,18 +18,22 @@ object Risk {
         Kind.SEND to "send|send message|reply|post|publish|tweet|submit",
     ).map { (k, w) -> k to Regex("^(?:$w)(?: .*)?$") }
 
+    private val sendId = Regex("(^|_)send($|_)")
+    private val approvedSend = Regex("^(ok |okay |yes |now )*(send|reply|post)( it| this| that| now| the message)*( please)?$")
+
     fun of(e: El?): Kind? {
         if (e == null || e.editable) return null
         val t = Screen.norm(e.text)
-        if (t.isEmpty()) return if (Regex("(^|_)send($|_)").containsMatchIn(e.viewId.lowercase())) Kind.SEND else null
+        if (t.isEmpty()) return if (sendId.containsMatchIn(e.viewId.lowercase())) Kind.SEND else null
         // Long text is content (a headline, a chat line), not a button label.
-        if (t.split(' ').size > 5) return null
+        var spaces = 0
+        for (ch in t) if (ch == ' ' && ++spaces > 4) return null
         return words.firstOrNull { it.second.matches(t) }?.first
     }
 
     /** "Send it" said by the person is already the yes for a send button. Money and deleting always get asked again. */
     fun alreadyApproved(kind: Kind, lastWords: String): Boolean {
-        val t = Screen.norm(lastWords)
-        return kind == Kind.SEND && Regex("^(ok |okay |yes |now )*(send|reply|post)( it| this| that| now| the message)*( please)?$").matches(t)
+        if (kind != Kind.SEND) return false
+        return approvedSend.matches(Screen.norm(lastWords))
     }
 }

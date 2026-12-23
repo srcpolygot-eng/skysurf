@@ -28,9 +28,14 @@ class TalkActivity : Activity() {
 /** The button in the quick settings, also on the lock screen. */
 class TalkTile : TileService() {
     override fun onStartListening() { qsTile?.run { state = if (AgentService.me?.listener?.on == true) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE; updateTile() } }
+    @android.annotation.SuppressLint("StartActivityAndCollapseDeprecated")
     override fun onClick() {
         val i = android.content.Intent(this, TalkActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (android.os.Build.VERSION.SDK_INT >= 34) startActivityAndCollapse(android.app.PendingIntent.getActivity(this, 0, i, android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT))
-        else @Suppress("DEPRECATION") startActivityAndCollapse(i)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startActivityAndCollapse(android.app.PendingIntent.getActivity(this, 0, i, android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT))
+        } else {
+            @Suppress("DEPRECATION")
+            startActivityAndCollapse(i)
+        }
     }
 }

@@ -2,6 +2,7 @@ package com.forkedlab.skysurf.core
 
 /** What worked before, so it doesn't have to be found out twice. One line of text per note. */
 data class Note(val words: String, val steps: String, val taught: Boolean, val good: Int = 0, val bad: Int = 0) {
+    val matchKeys: Set<String> by lazy(LazyThreadSafetyMode.PUBLICATION) { Notes.keys(if (taught) steps else words) }
     fun line() = listOf(words, steps, if (taught) "1" else "0", "$good", "$bad").joinToString("\t") { it.replace('\t', ' ').replace('\n', ' ') }
     fun forClaude() = if (taught) "THE PERSON TAUGHT YOU EARLIER: $steps" else "THIS WORKED BEFORE for \"$words\" (the app may have changed since): ${steps.replace(" ;; ", " // ")}"
     companion object {
@@ -16,12 +17,15 @@ object Notes {
 
     /** The notes that fit what was said, best first. */
     fun fitting(said: String, all: List<Note>, most: Int = 2): List<Note> {
+        if (all.isEmpty()) return emptyList()
         val q = keys(said); if (q.isEmpty()) return emptyList()
         return all.mapNotNull { n ->
-            val k = if (n.taught) keys(n.steps) else keys(n.words)
-            val both = (k intersect q).size
+            val k = n.matchKeys
+            var both = 0
+            for (w in q) if (w in k) both++
+            if (both == 0) return@mapNotNull null
             val score = if (n.taught) both.toDouble() / q.size else 2.0 * both / (k.size + q.size)
-            if (both > 0 && score >= if (n.taught) .5 else .6) n to score else null
+            if (score >= if (n.taught) .5 else .6) n to score else null
         }.sortedByDescending { it.second }.take(most).map { it.first }
     }
 

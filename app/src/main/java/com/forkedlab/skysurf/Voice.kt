@@ -130,15 +130,17 @@ class Listener(
             override fun onError(e: Int) {
                 if (BuildConfig.TESTS) Log.d("SkysurfMic", "error $e ok=${ok()} onPhone=$onPhone muted=$muted")
                 if (!ok()) return
-                val fatal = e == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS || e == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED || e == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE
+                val langUnsupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    (e == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED || e == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE)
+                val fatal = e == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS || langUnsupported
                 val now = SystemClock.uptimeMillis()
                 if (!fatal && !leaving && textAt == began && now - voiceAt < 4000 && tries < 3) { hearAgain(); return }
-                when (e) {
-                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> { stop(); onTrouble("Allow the microphone in the app first") }
-                    SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
+                when {
+                    e == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> { stop(); onTrouble("Allow the microphone in the app first") }
+                    langUnsupported ->
                         if (onPhone) { onPhone = false; rec?.destroy(); rec = null; restart(50) }
                         else { stop(); onTrouble("English speech isn't installed") }
-                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> restart(20)
+                    e == SpeechRecognizer.ERROR_NO_MATCH || e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> restart(20)
                     else ->
                         if (++failures > 8) { stop(); onTrouble("Speech recognizer error $e") }
                         else { rec?.destroy(); rec = null; restart(150L * failures) }
@@ -153,16 +155,19 @@ class Listener(
         })
         sound?.let { runCatching { it.close() } }
         val sound = mic.open().also { sound = it }
-        r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US")
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             // Very short words are easily thrown away as noise, so tell the recognizer to expect them.
             .putStringArrayListExtra("android.speech.extra.BIASING_STRINGS", arrayListOf("unlock the phone", "flashlight", "screenshot", "read the message", "reply", "louder", "quieter", "up", "down", "left", "right", "stop", "yes", "no", "send it", "game mode", "game over"))
-            .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, sound)
-            .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
-            .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
-            .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, Mic.RATE))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, sound)
+                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
+                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, Mic.RATE)
+        }
+        r.startListening(intent)
     }
 
     private fun text(b: Bundle, key: String) = b.getStringArrayList(key)?.firstOrNull().orEmpty()

@@ -34,6 +34,8 @@ class Agent(
 
     /** A new one for every task, so cancelling an old task can't hit the next one. */
     @Volatile private var brain = Brain(config)
+    private val ui = Handler(Looper.getMainLooper())
+    private val wm = s.getSystemService(WindowManager::class.java)
     private val work = Executors.newSingleThreadExecutor()
     private val turn = AtomicInteger()
     private val answers = LinkedBlockingQueue<Boolean>()
@@ -93,7 +95,7 @@ class Agent(
             if (running) return@execute
             keyboard(false)
             runCatching { when (act) { is Act.Url -> browse(act.url); is Act.Open -> open(act.app); else -> {} } }.onFailure { opened = null }
-            Handler(Looper.getMainLooper()).postDelayed({ if (!running) keyboard(true) }, 20_000)
+            ui.postDelayed({ if (!running) keyboard(true) }, 20_000)
         }
     }
 
@@ -108,16 +110,29 @@ class Agent(
                 val shown = eyes.read(); val img = if (bare(shown)) eyes.photo(shown.img) else null
                 val used = memory.fitting(words)
                 val text = opening(words, false, used, shown)
-                ahead = Ahead(words, shown, img, used, text, JSONArray(talk.toString()).put(message("user", img, text, true)))
+                val copy = JSONArray()
+                for (i in 0 until talk.length()) copy.put(talk.get(i))
+                copy.put(message("user", img, text, true))
+                ahead = Ahead(words, shown, img, used, text, copy)
                 // A spare connection, in case they go on talking and this answer is thrown away. Later, or it takes the one this request needs.
-                Handler(Looper.getMainLooper()).postDelayed({ Brain(config).warmUp() }, 150)
+                ui.postDelayed({ Brain(config).warmUp() }, 150)
             }
         }
     }
 
     private fun bare(sc: Screen) = sc.els.count { (it.clickable || it.editable) && it.text.isNotEmpty() } < 3
+    private var todayStamp = 0L
+    private var todayText = ""
+    private fun today(): String {
+        val day = System.currentTimeMillis() / 86_400_000L
+        if (day != todayStamp || todayText.isEmpty()) {
+            todayStamp = day
+            todayText = SimpleDateFormat("EEEE d MMMM yyyy", Locale.US).format(Date())
+        }
+        return todayText
+    }
     private fun opening(words: String, changed: Boolean, used: List<Note>, shown: Screen) =
-        "TODAY ${SimpleDateFormat("EEEE d MMMM yyyy", Locale.US).format(Date())}\n" +
+        "TODAY ${today()}\n" +
         (if (changed) "CHANGE OF MIND, the person now says: $words" else "SAID: $words") +
             (if (changed) emptyList() else Commands.head(words).map { "${it.what} ${it.arg}".trim() } + listOfNotNull(openedNow()?.let(::line))).let { h -> if (h.isEmpty()) "" else "\nALREADY DONE by the phone itself: ${h.joinToString()}. Do only the rest, and name everything in DONE." } +
             used.joinToString("") { "\nNOTE ${it.forClaude()}" } +
@@ -251,7 +266,7 @@ class Agent(
     }
 
     private fun size(): Screen {
-        val b = s.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+        val b = wm.maximumWindowMetrics.bounds
         return Screen("", b.width(), b.height(), emptyList())
     }
 
@@ -586,14 +601,17 @@ class Agent(
 
     /** Reading every app's name takes about a second, so it happens once, before anybody asks. */
     @Volatile private var apps = emptyList<Pair<String, ComponentName>>()
+    @Volatile private var appLabels = emptyList<String>()
     private fun launcher() = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
     fun learnApps() {
         val pm = s.packageManager
-        apps = pm.queryIntentActivities(launcher(), 0).map { Screen.norm(it.loadLabel(pm).toString()) to ComponentName(it.activityInfo.packageName, it.activityInfo.name) }
+        val list = pm.queryIntentActivities(launcher(), 0).map { Screen.norm(it.loadLabel(pm).toString()) to ComponentName(it.activityInfo.packageName, it.activityInfo.name) }
+        apps = list
+        appLabels = list.map { it.first }
     }
 
-    fun appNames() = apps.map { it.first }
-    fun knows(app: String) = app.length > 1 && Apps.find(app, apps.map { it.first }) >= 0
+    fun appNames() = appLabels
+    fun knows(app: String) = app.length > 1 && Apps.find(app, appLabels) >= 0
 
     private fun browse(url: String) {
         val link = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -603,7 +621,7 @@ class Agent(
 
     private fun open(name: String) {
         if (apps.isEmpty()) learnApps()
-        val hit = apps.getOrNull(Apps.find(name, apps.map { it.first })) ?: throw Failed("no app called $name")
+        val hit = apps.getOrNull(Apps.find(name, appLabels)) ?: throw Failed("no app called $name")
         watch.action()
         s.startActivity(launcher().setComponent(hit.second)
             // Apps come back where they were left. For Settings that is some random page, so it always starts from the top.

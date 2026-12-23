@@ -8,6 +8,7 @@ local.properties
 .kotlin/
 build/
 *.apk
+!skysurf-demo.apk
 *.aab
 
 # Never commit these

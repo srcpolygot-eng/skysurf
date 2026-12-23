@@ -83,6 +83,10 @@ object Commands {
     private val keep = Regex("^(?:ok |okay |please )?remember(?: this| that)?\\s*[:,]?\\s+(?!to )(.+)$", RegexOption.IGNORE_CASE)
     private val keepLast = Regex("remember(?: this| that| it)?(?: for next time)?|remember how you did (?:it|this|that)")
 
+    private val trailingStops = setOf("the", "my", "a", "an", "to")
+    private val pmWords = setOf("pm", "intheevening")
+    private val amWords = setOf("am", "inthemorning")
+
     fun parse(raw: String, knowsApp: (String) -> Boolean = { false }): Hit? {
         val said = raw.trim().trimEnd('.', '!', '?')
         reply.find(said)?.let { return Hit(Act.Phone("REPLY", it.groupValues[1].trim()), true) }
@@ -90,7 +94,7 @@ object Commands {
         if (keepLast.matches(t)) return Hit(Act.Phone("REMEMBER"), true)
         keep.find(said)?.let { return Hit(Act.Phone("REMEMBER", it.groupValues[1].trim()), true) }
         // "Unlock the..." has one more word coming.
-        if (t.substringAfterLast(' ') in setOf("the", "my", "a", "an", "to")) return null
+        if (t.substringAfterLast(' ') in trailingStops) return null
         for (r in rules) {
             val m = r.re.matchEntire(t) ?: continue
             r.act(m.groupValues.drop(1).filter { it.isNotEmpty() })?.let { return Hit(it, r.open) }
@@ -110,11 +114,16 @@ object Commands {
     fun head(raw: String): List<Act.Phone> {
         var w = plain(raw).split(' '); val out = ArrayList<Act.Phone>()
         while (w.size > 2) {
-            val k = (minOf(10, w.size - 2) downTo 2).firstOrNull { n ->
-                goesOn.matches(w.drop(n).joinToString(" ")) && (parse(w.take(n).joinToString(" "))?.act as? Act.Phone)?.let { it.what in atOnce } == true
-            } ?: break
-            out += parse(w.take(k).joinToString(" "))!!.act as Act.Phone
-            w = plain(w.drop(k).joinToString(" ")).split(' ')
+            var matched: Act.Phone? = null
+            var cut = -1
+            for (n in minOf(10, w.size - 2) downTo 2) {
+                if (!goesOn.matches(w.drop(n).joinToString(" "))) continue
+                val act = parse(w.take(n).joinToString(" "))?.act as? Act.Phone ?: continue
+                if (act.what in atOnce) { matched = act; cut = n; break }
+            }
+            if (matched == null) break
+            out += matched
+            w = plain(w.drop(cut).joinToString(" ")).split(' ')
         }
         return out
     }
@@ -143,8 +152,8 @@ object Commands {
         val m = p.drop(1).firstNotNullOfOrNull { it.toIntOrNull() } ?: 0
         val part = p.drop(1).firstOrNull { it.toIntOrNull() == null }?.replace(" ", "")
         if (h > 23 || m > 59) return null
-        if (h < 12 && part in setOf("pm", "intheevening")) h += 12
-        if (h == 12 && part in setOf("am", "inthemorning")) h = 0
+        if (h < 12 && part in pmWords) h += 12
+        if (h == 12 && part in amWords) h = 0
         return Act.Phone("ALARM", "%02d:%02d".format(h, m))
     }
 }

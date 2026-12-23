@@ -9,6 +9,7 @@ import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.Uri
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -28,6 +29,9 @@ class Phone(private val s: AccessibilityService, private val overlay: Overlay) {
 
     private val audio = s.getSystemService(AudioManager::class.java)
     private val cameras = s.getSystemService(CameraManager::class.java)
+    private val torchId: String? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        runCatching { cameras.cameraIdList.firstOrNull { cameras.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true } }.getOrNull()
+    }
     private val ui = Handler(Looper.getMainLooper())
     @Volatile private var light = false
     private var at = 0
@@ -40,7 +44,11 @@ class Phone(private val s: AccessibilityService, private val overlay: Overlay) {
     private fun start(i: Intent) = runCatching { s.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
 
     /** Moves the slider in the quick panel, like a finger would, so it needs no extra permission. */
-    private val closePanel = Runnable { s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE); closedAt = SystemClock.uptimeMillis() }
+    private val closePanel = Runnable {
+        val action = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE else AccessibilityService.GLOBAL_ACTION_BACK
+        s.performGlobalAction(action)
+        closedAt = SystemClock.uptimeMillis()
+    }
     @Volatile private var closedAt = 0L
     private fun bright(to: String): Result {
         ui.removeCallbacks(closePanel)
@@ -60,8 +68,9 @@ class Phone(private val s: AccessibilityService, private val overlay: Overlay) {
         return Result(ok, if (ok) "" else "I could not reach the brightness")
     }
     private fun slider(n: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        if (n.rangeInfo != null && n.isVisibleToUser && Regex("bright", RegexOption.IGNORE_CASE).containsMatchIn("${n.contentDescription} ${n.viewIdResourceName} ${n.stateDescription}")) return n
-        for (i in 0 until n.childCount) n.getChild(i)?.let(::slider)?.let { return it }
+        if (n.rangeInfo != null && n.isVisibleToUser && BRIGHT_RE.containsMatchIn("${n.contentDescription} ${n.viewIdResourceName} ${n.stateDescription}")) return n
+        val count = n.childCount
+        for (i in 0 until count) n.getChild(i)?.let(::slider)?.let { return it }
         return null
     }
 
@@ -86,7 +95,7 @@ class Phone(private val s: AccessibilityService, private val overlay: Overlay) {
         }
         "FLASHLIGHT" -> {
             val on = when (a.arg.lowercase()) { "on" -> true; "off" -> false; else -> !light }
-            val id = cameras.cameraIdList.firstOrNull { cameras.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }
+            val id = torchId
             if (id != null && runCatching { cameras.setTorchMode(id, on) }.isSuccess) Result(true) else Result(false, "The camera is using the light")
         }
         "SCREENSHOT" -> {
@@ -121,7 +130,7 @@ class Phone(private val s: AccessibilityService, private val overlay: Overlay) {
             Result(ok, if (ok) "Timer started" else "")
         }
         "ALARM" -> {
-            val (h, m) = Regex("(\\d{1,2})\\D+(\\d{2})").find(a.arg)?.destructured?.let { (x, y) -> x.toInt() to y.toInt() } ?: (-1 to 0)
+            val (h, m) = ALARM_RE.find(a.arg)?.destructured?.let { (x, y) -> x.toInt() to y.toInt() } ?: (-1 to 0)
             val ok = h in 0..23 && start(Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, h).putExtra(AlarmClock.EXTRA_MINUTES, m).putExtra(AlarmClock.EXTRA_SKIP_UI, true))
             Result(ok, if (ok) "Alarm set for %d:%02d".format(h, m) else "")
         }
@@ -142,7 +151,7 @@ class Phone(private val s: AccessibilityService, private val overlay: Overlay) {
         return Result(true)
     }
     private fun seconds(v: String): Int { v.trim().toIntOrNull()?.let { return it }
-        return Regex("(\\d+)\\s*([hms]?)").findAll(v.lowercase()).sumOf { it.groupValues[1].toInt() * when (it.groupValues[2]) { "h" -> 3600; "s" -> 1; else -> 60 } } }
+        return SECONDS_RE.findAll(v.lowercase()).sumOf { it.groupValues[1].toInt() * when (it.groupValues[2]) { "h" -> 3600; "s" -> 1; else -> 60 } } }
 
     // Messages
 
@@ -174,5 +183,11 @@ class Phone(private val s: AccessibilityService, private val overlay: Overlay) {
     private fun ago(at: Long): String {
         val m = ((System.currentTimeMillis() - at) / 60_000).toInt()
         return when { m < 1 -> "just now"; m < 60 -> "$m ${if (m == 1) "minute" else "minutes"} ago"; m < 1440 -> "${m / 60} ${if (m < 120) "hour" else "hours"} ago"; else -> "${m / 1440} days ago" }
+    }
+
+    private companion object {
+        val BRIGHT_RE = Regex("bright", RegexOption.IGNORE_CASE)
+        val ALARM_RE = Regex("(\\d{1,2})\\D+(\\d{2})")
+        val SECONDS_RE = Regex("(\\d+)\\s*([hms]?)")
     }
 }

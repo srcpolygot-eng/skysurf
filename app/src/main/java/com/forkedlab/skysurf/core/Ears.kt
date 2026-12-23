@@ -77,7 +77,8 @@ class Ears(private val sentencePause: Long = 550, private val quickPause: Long =
      * and [phraseOver] marks the last version of a phrase.
      */
     fun hear(text: String, now: Long, phraseOver: Boolean = false): List<Heard> {
-        val w = text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val trimmed = text.trim()
+        val w = if (trimmed.isEmpty()) emptyList() else trimmed.split(WS)
         // A draft is sometimes taken back: for a moment in the middle of a sentence, or for good. The words were still said, so keep
         // them. If nothing better comes, [poll] uses them when the speaker is quiet.
         if (w.isEmpty() && words.size > used && !gameMode) {
@@ -222,6 +223,7 @@ class Ears(private val sentencePause: Long = 550, private val quickPause: Long =
     }
 
     private companion object {
+        val WS = Regex("\\s+")
         val REST = setOf("it", "that", "please", "thanks", "now", "ahead", "send", "stop", "yes", "no")
         const val NOISY = 1500L; const val LATE = 2500L; const val SKIP = 900L
         const val DICTATION = 1100L; const val UNFINISHED = 1500L

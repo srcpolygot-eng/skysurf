@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.os.Process
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import java.util.concurrent.ConcurrentHashMap
 
 /** Reads the notifications that are on the phone right now. Nothing is stored and nothing is sent anywhere. */
 class Inbox : NotificationListenerService() {
@@ -34,10 +35,14 @@ class Inbox : NotificationListenerService() {
         val group = x.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
         val from = when { lastFrom == null -> title; group.isNullOrBlank() || group == lastFrom -> lastFrom; else -> "$lastFrom, $group" }
         if (from.isBlank() && lines.isEmpty()) return null
-        val label = runCatching { packageManager.run { getApplicationLabel(getApplicationInfo(s.packageName, 0)).toString() } }.getOrDefault("")
+        val label = appLabels.getOrPut(s.packageName) {
+            runCatching { packageManager.run { getApplicationLabel(getApplicationInfo(s.packageName, 0)).toString() } }.getOrDefault("")
+        }
         val answer = n.actions?.firstOrNull { a -> a.remoteInputs?.any { it.allowFreeFormInput } == true }
         return Msg(label, s.packageName, from, lines, s.postTime, chat, n.category == Notification.CATEGORY_EMAIL || s.packageName in MAIL, answer, n.contentIntent)
     }
+
+    private val appLabels = ConcurrentHashMap<String, String>()
 
     companion object {
         @Volatile var me: Inbox? = null; private set

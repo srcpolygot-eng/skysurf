@@ -40,6 +40,7 @@ sealed interface Act {
 
 object Protocol {
     private val xy = Regex("(-?\\d+)\\s*,\\s*(-?\\d+)")
+    private val ws = Regex("\\s+")
 
     fun parse(raw: String): Act? {
         val line = raw.trim().trim('`').trim()
@@ -61,7 +62,7 @@ object Protocol {
             }
             "ENTER" -> Act.Enter
             "SCROLL" -> {
-                val p = rest.split(Regex("\\s+"))
+                val p = rest.split(ws)
                 dir(p[0])?.let { d ->
                     if (p.getOrNull(1).equals("in", true)) Act.Scroll(d, p.getOrNull(2)?.toIntOrNull())
                     else Act.Scroll(d, null, (p.getOrNull(1)?.toIntOrNull() ?: 1).coerceIn(1, 6))

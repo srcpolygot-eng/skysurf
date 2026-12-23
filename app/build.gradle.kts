@@ -13,11 +13,35 @@ android {
         versionCode = 1
         versionName = "0.1"
     }
+    signingConfigs {
+        create("debugConfig") {
+            storeFile = file("${rootDir}/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
     buildTypes {
-        getByName("debug") { buildConfigField("boolean", "TESTS", "true") }
-        getByName("release") { buildConfigField("boolean", "TESTS", "false") }
+        getByName("debug") {
+            buildConfigField("boolean", "TESTS", "true")
+            signingConfig = signingConfigs.getByName("debugConfig")
+        }
+        getByName("release") {
+            buildConfigField("boolean", "TESTS", "false")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
         // The test build at full speed: Android runs a debuggable app without optimizing it.
-        create("demo") { initWith(getByName("debug")); isDebuggable = false; buildConfigField("boolean", "TESTS", "true"); matchingFallbacks += "debug" }
+        create("demo") {
+            initWith(getByName("debug"))
+            isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            buildConfigField("boolean", "TESTS", "true")
+            matchingFallbacks += "debug"
+        }
     }
     sourceSets { getByName("demo") { java.srcDir("src/debug/java"); manifest.srcFile("src/debug/AndroidManifest.xml") } }
     compileOptions {

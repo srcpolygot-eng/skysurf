@@ -24,21 +24,24 @@ class Screen(val app: String, val w: Int, val h: Int, val els: List<El>) {
     val img: Pair<Int, Int> by lazy { imageSize(w, h) }
     fun toReal(x: Int, y: Int): Pair<Int, Int> =
         (x.toLong() * w / img.first).toInt().coerceIn(1, w - 2) to (y.toLong() * h / img.second).toInt().coerceIn(1, h - 2)
-    private fun ix(x: Int) = (x.toLong() * img.first / w).toInt()
-    private fun iy(y: Int) = (y.toLong() * img.second / h).toInt()
 
-    fun describe(): String = buildString {
-        append("app ").append(app).append(", ").append(img.first).append('x').append(img.second).append('\n')
-        for (e in els) {
-            append(e.id).append(' ').append(e.role)
-            val t = if (e.password) "(hidden)" else e.text
-            if (t.isNotEmpty()) append(" \"").append(t).append('"')
-            if (e.hint.isNotEmpty() && e.hint != t) append(" for \"").append(e.hint).append('"')
-            else if (t.isEmpty() && e.viewId.isNotEmpty()) append(" #").append(e.viewId)
-            append(" @").append(ix(e.cx)).append(',').append(iy(e.cy))
-            if (e.checked == true) append(" on") else if (e.checked == false) append(" off")
-            if (e.scrollable) append(" scrolls")
-            append('\n')
+    fun describe(): String {
+        val sz = img
+        val iw = sz.first
+        val ih = sz.second
+        return buildString(els.size * 40 + 32) {
+            append("app ").append(app).append(", ").append(iw).append('x').append(ih).append('\n')
+            for (e in els) {
+                append(e.id).append(' ').append(e.role)
+                val t = if (e.password) "(hidden)" else e.text
+                if (t.isNotEmpty()) append(" \"").append(t).append('"')
+                if (e.hint.isNotEmpty() && e.hint != t) append(" for \"").append(e.hint).append('"')
+                else if (t.isEmpty() && e.viewId.isNotEmpty()) append(" #").append(e.viewId)
+                append(" @").append((e.cx.toLong() * iw / w).toInt()).append(',').append((e.cy.toLong() * ih / h).toInt())
+                if (e.checked == true) append(" on") else if (e.checked == false) append(" off")
+                if (e.scrollable) append(" scrolls")
+                append('\n')
+            }
         }
     }
 
@@ -63,8 +66,16 @@ class Screen(val app: String, val w: Int, val h: Int, val els: List<El>) {
     /** [loose] also takes a button that only has the word somewhere inside: "Done. Search for flights" is not the Search button, so that comes last. */
     fun by(on: On, loose: Boolean = true): El? = when (on) {
         is On.Field -> field(on.n)
-        is On.Under -> els.firstOrNull { !it.clickable && norm(it.text) == norm(on.heading) }?.let { h -> els.filter { it.clickable && it.cy > h.cy && it.viewId != "toolbar" }.sortedBy { it.cy }.getOrNull(on.n - 1) }
-        is On.Label -> if (on.pick) norm(on.text).let { q -> els.filter { it.clickable && !it.editable && " ${norm(it.text)} ".startsWith(" $q ") }.minByOrNull { it.cy } } else byLabel(on.text, loose)
+        is On.Under -> {
+            val hq = norm(on.heading)
+            els.firstOrNull { !it.clickable && norm(it.text) == hq }?.let { h ->
+                els.filter { it.clickable && it.cy > h.cy && it.viewId != "toolbar" }.sortedBy { it.cy }.getOrNull(on.n - 1)
+            }
+        }
+        is On.Label -> if (on.pick) {
+            val q = norm(on.text)
+            els.filter { it.clickable && !it.editable && startsWithWord(norm(it.text), q) }.minByOrNull { it.cy }
+        } else byLabel(on.text, loose)
         else -> null
     }
 
@@ -73,14 +84,36 @@ class Screen(val app: String, val w: Int, val h: Int, val els: List<El>) {
         if (q.isEmpty()) {
             // "×" and "%": screen readers get a word for these, so look for the sign and for the word.
             val sign = label.trim(); val names = signs[sign].orEmpty()
-            return els.firstOrNull { it.clickable && it.text.trim() == sign } ?: els.firstOrNull { it.clickable && norm(it.text) in names }
+            var byWord: El? = null
+            for (e in els) {
+                if (!e.clickable) continue
+                if (e.text.trim() == sign) return e
+                if (byWord == null && norm(e.text) in names) byWord = e
+            }
+            return byWord
         }
-        val usable = els.filter { !it.password }
-        fun best(p: (String) -> Boolean) =
-            usable.filter { p(norm(it.text)) }.sortedWith(compareBy({ !(it.clickable || it.editable) }, { it.text.length })).firstOrNull()
-        // "Message" means the message field, even when something is already typed in it.
-        usable.firstOrNull { it.editable && norm(it.hint) == q }?.let { return it }
-        return best { it == q } ?: best { it.startsWith(q) } ?: if (loose) best { " $it ".contains(" $q ") } else null
+        var bestEl: El? = null
+        var bestTier = 4
+        var bestNonPress = true
+        var bestLen = Int.MAX_VALUE
+        for (e in els) {
+            if (e.password) continue
+            // "Message" means the message field, even when something is already typed in it.
+            if (e.editable && e.hint.isNotEmpty() && norm(e.hint) == q) return e
+            val w = norm(e.text)
+            val tier = when {
+                w == q -> 0
+                w.startsWith(q) -> 1
+                loose && containsWord(w, q) -> 2
+                else -> continue
+            }
+            val nonPress = !(e.clickable || e.editable)
+            val len = e.text.length
+            if (tier < bestTier || (tier == bestTier && ((nonPress != bestNonPress && !nonPress) || (nonPress == bestNonPress && len < bestLen)))) {
+                bestEl = e; bestTier = tier; bestNonPress = nonPress; bestLen = len
+            }
+        }
+        return bestEl
     }
 
     /** The smallest clickable thing under a point: what a finger there would really press. */
@@ -95,7 +128,29 @@ class Screen(val app: String, val w: Int, val h: Int, val els: List<El>) {
             "," to setOf("comma", "point", "decimal", "decimal point"),
         )
 
-        fun norm(s: String) = s.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+        private val NON_WORD = Regex("[^\\p{L}\\p{N}]+")
+
+        fun norm(s: String): String {
+            if (s.isEmpty()) return ""
+            return NON_WORD.replace(s.lowercase(), " ").trim()
+        }
+
+        fun startsWithWord(text: String, q: String): Boolean {
+            if (!text.startsWith(q)) return false
+            return text.length == q.length || text[q.length] == ' '
+        }
+
+        fun containsWord(text: String, q: String): Boolean {
+            var idx = text.indexOf(q)
+            while (idx >= 0) {
+                val leftOk = idx == 0 || text[idx - 1] == ' '
+                val end = idx + q.length
+                val rightOk = end == text.length || text[end] == ' '
+                if (leftOk && rightOk) return true
+                idx = text.indexOf(q, idx + 1)
+            }
+            return false
+        }
 
         /** About 1,000 image tokens: small enough to be quick, under the model's limits so it is never resized behind our back. */
         fun imageSize(w: Int, h: Int, maxEdge: Int = 1344, maxTokens: Int = 1100): Pair<Int, Int> {
