@@ -52,6 +52,10 @@ class MainActivity : Activity() {
         val key = field(if (config.hasKey) "Type a new key to replace it" else "Your key", true)
         add(key)
         add(button("Save key") { if (key.text.isNotBlank()) { config.apiKey = key.text.toString(); build() } })
+        row("NVIDIA API key", if (config.hasNvidiaKey) "Saved" else "Missing", config.hasNvidiaKey) {}
+        val nvidiaKey = field(if (config.hasNvidiaKey) "Type a new key to replace it" else "Your NVIDIA key", true)
+        add(nvidiaKey)
+        add(button("Save NVIDIA key") { if (nvidiaKey.text.isNotBlank()) { config.nvidiaApiKey = nvidiaKey.text.toString(); build() } })
 
         head("Try a command")
         val cmd = field("Open Chrome and find a pizza dough recipe", false)

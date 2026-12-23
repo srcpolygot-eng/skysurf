@@ -82,7 +82,7 @@ class Agent(
 
     private var warmAt = -1_000_000L
     /** Somebody began to talk: have a connection open by the time they finish. */
-    fun speaking() { val now = SystemClock.uptimeMillis(); if (now - warmAt > 20_000 && config.hasKey) { warmAt = now; Brain(config).warmUp() } }
+    fun speaking() { val now = SystemClock.uptimeMillis(); if (now - warmAt > 20_000 && !config.model.startsWith("nvidia/") && config.hasKey) { warmAt = now; Brain(config).warmUp() } }
 
     /** What was opened while the person was still talking, and when. */
     @Volatile private var opened: Pair<Act, Long>? = null
@@ -101,7 +101,7 @@ class Agent(
 
     /** They may have finished. Asking now saves the wait for the end of the pause; if they go on talking, the answer is thrown away. */
     fun prepare(words: String) {
-        if (running || config.oldWay || !config.hasKey) return
+        if (running || config.oldWay || !(if (config.model.startsWith("nvidia/")) config.hasNvidiaKey else config.hasKey)) return
         work.execute {
             if (running) return@execute
             runCatching {

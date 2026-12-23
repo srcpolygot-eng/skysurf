@@ -48,6 +48,21 @@ class Config(ctx: Context) {
             p.edit().putString("key", Base64.encodeToString(c.iv + c.doFinal(v.trim().toByteArray()), Base64.NO_WRAP)).apply()
         }
 
+    val hasNvidiaKey get() = p.contains("nvidiaKey")
+    var nvidiaApiKey: String
+        get() = runCatching {
+            val raw = Base64.decode(p.getString("nvidiaKey", "")!!, Base64.NO_WRAP)
+            val c = Cipher.getInstance("AES/GCM/NoPadding")
+            c.init(Cipher.DECRYPT_MODE, secret(), GCMParameterSpec(128, raw, 0, 12))
+            String(c.doFinal(raw, 12, raw.size - 12))
+        }.getOrDefault("")
+        set(v) {
+            if (v.isBlank()) { p.edit().remove("nvidiaKey").apply(); return }
+            val c = Cipher.getInstance("AES/GCM/NoPadding")
+            c.init(Cipher.ENCRYPT_MODE, secret())
+            p.edit().putString("nvidiaKey", Base64.encodeToString(c.iv + c.doFinal(v.trim().toByteArray()), Base64.NO_WRAP)).apply()
+        }
+
     private fun secret(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey("skysurf", null) as? SecretKey)?.let { return it }
@@ -57,5 +72,5 @@ class Config(ctx: Context) {
         }.generateKey()
     }
 
-    companion object { val MODELS = listOf("claude-haiku-5-5", "claude-sonnet-5-5") }
+    companion object { val MODELS = listOf("claude-haiku-5-5", "claude-sonnet-5-5", "nvidia/llama-3.1-nemotron-70b-instruct") }
 }
